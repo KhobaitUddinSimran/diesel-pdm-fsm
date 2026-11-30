@@ -32,9 +32,7 @@ diesel-pdm-fsm/
 
 ## Code & Reproduction
 
-*Code cleanup and reproducible benchmark scripts are being uploaded—do not fabricate file paths or unverified commands.*
-
-No reproduction commands or implementation file paths are documented until the corresponding code is available and verified.
+Reproducible model training, evaluation, and 6-state temporal debouncing FSM scripts are currently being cleaned for public release and will be uploaded shortly.
 
 ## Citation
 
