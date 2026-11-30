@@ -1,0 +1,20 @@
+# Environment files and credentials
+.env
+.env.*
+*.p12
+*.key
+*serviceAccount*.json
+*firebase*.json
+google-services.json
+
+# Research datasets and generated data
+data/raw/
+*.csv
+*.mat
+
+# Python
+__pycache__/
+.venv/
+
+# macOS
+.DS_Store
