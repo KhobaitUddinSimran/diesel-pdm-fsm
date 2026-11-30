@@ -9,12 +9,16 @@ google-services.json
 
 # Research datasets and generated data
 data/raw/
+data/processed/
 *.csv
 *.mat
+*.pkl
+*.joblib
 
 # Python
 __pycache__/
 .venv/
+*.py[cod]
 
 # macOS
 .DS_Store
