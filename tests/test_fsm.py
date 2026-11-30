@@ -6,68 +6,114 @@ from diesel_pdm_fsm.fsm import MachineState, SensorReading, SixStateFSM, Thresho
 
 class SixStateFSMTests(unittest.TestCase):
     def setUp(self):
-        self.fsm = SixStateFSM(Thresholds(debounce_seconds=1.5))
+        self.fsm = SixStateFSM()
 
     def reading(
         self,
         timestamp,
         *,
-        coolant_temp_c=80.0,
-        oil_pressure_kpa=300.0,
+        temperature_f=176.0,
+        oil_pressure_psi=43.5,
         vibration_rms_mm_s=5.0,
-        system_voltage_v=13.0,
         engine_rpm=1500.0,
+        anomaly_score=0.1,
     ):
         return SensorReading(
             timestamp_s=timestamp,
-            coolant_temp_c=coolant_temp_c,
-            oil_pressure_kpa=oil_pressure_kpa,
+            temperature_f=temperature_f,
+            oil_pressure_psi=oil_pressure_psi,
             vibration_rms_mm_s=vibration_rms_mm_s,
-            system_voltage_v=system_voltage_v,
             engine_rpm=engine_rpm,
+            anomaly_score=anomaly_score,
         )
 
-    def test_temperature_and_vibration_are_independent_channels(self):
-        hot = self.fsm.update(self.reading(0, coolant_temp_c=110.0))
-        self.assertEqual(hot.desired_state, MachineState.CRITICAL)
-        self.assertIn("coolant_temperature_c", hot.triggered_conditions)
-        self.assertNotIn("vibration_rms_mm_s", hot.triggered_conditions)
+    def test_warmup_requires_30_seconds_of_stable_readings(self):
+        started = self.fsm.update(self.reading(0), start_command=True)
+        before_deadline = self.fsm.update(self.reading(29.99))
+        ready = self.fsm.update(self.reading(30))
 
-        vibrating = self.fsm.update(
-            self.reading(1, coolant_temp_c=80.0, vibration_rms_mm_s=29.0)
+        self.assertEqual(started.state, MachineState.WARMUP)
+        self.assertEqual(before_deadline.state, MachineState.WARMUP)
+        self.assertEqual(ready.state, MachineState.NORMAL)
+
+    def test_unstable_warmup_restarts_stability_window_without_alerting(self):
+        self.fsm.update(self.reading(0), start_command=True)
+        unstable = self.fsm.update(self.reading(20, anomaly_score=0.5))
+        recovered = self.fsm.update(self.reading(21))
+        before_deadline = self.fsm.update(self.reading(50.99))
+        ready = self.fsm.update(self.reading(51))
+
+        self.assertNotIn("anomaly_score", unstable.triggered_conditions)
+        self.assertEqual(recovered.state, MachineState.WARMUP)
+        self.assertEqual(before_deadline.state, MachineState.WARMUP)
+        self.assertEqual(ready.state, MachineState.NORMAL)
+
+    def test_warning_escalates_after_1_5_seconds_of_persistent_anomaly(self):
+        self.fsm.update(self.reading(0), start_command=True)
+        self.fsm.update(self.reading(30))
+        warning = self.fsm.update(self.reading(31, anomaly_score=0.5))
+        pending = self.fsm.update(self.reading(32.49, anomaly_score=0.5))
+        critical = self.fsm.update(self.reading(32.5, anomaly_score=0.5))
+
+        self.assertEqual(warning.state, MachineState.WARNING)
+        self.assertEqual(pending.state, MachineState.WARNING)
+        self.assertEqual(pending.desired_state, MachineState.CRITICAL)
+        self.assertEqual(critical.state, MachineState.CRITICAL)
+
+    def test_warning_clears_when_anomaly_does_not_persist(self):
+        self.fsm.update(self.reading(0), start_command=True)
+        self.fsm.update(self.reading(30))
+        self.fsm.update(self.reading(31, anomaly_score=0.5))
+
+        cleared = self.fsm.update(self.reading(32, anomaly_score=0.1))
+
+        self.assertEqual(cleared.state, MachineState.NORMAL)
+
+    def test_critical_is_latched_until_acknowledged(self):
+        self.fsm.update(self.reading(0), start_command=True)
+        self.fsm.update(self.reading(30))
+        self.fsm.update(self.reading(31, anomaly_score=0.5))
+        self.fsm.update(self.reading(32.5, anomaly_score=0.5))
+
+        latched = self.fsm.update(self.reading(33, anomaly_score=0.1))
+        acknowledged = self.fsm.update(
+            self.reading(34, anomaly_score=0.1),
+            operator_acknowledged=True,
         )
-        self.assertEqual(vibrating.desired_state, MachineState.CRITICAL)
-        self.assertIn("vibration_rms_mm_s", vibrating.triggered_conditions)
-        self.assertNotIn("coolant_temperature_c", vibrating.triggered_conditions)
 
-    def test_state_change_waits_for_debounce_interval(self):
-        first = self.fsm.update(self.reading(0))
-        second = self.fsm.update(self.reading(1.49))
-        third = self.fsm.update(self.reading(1.5))
+        self.assertEqual(latched.state, MachineState.CRITICAL)
+        self.assertEqual(acknowledged.state, MachineState.NORMAL)
 
-        self.assertEqual(first.state, MachineState.IDLE)
-        self.assertFalse(first.changed)
-        self.assertFalse(second.changed)
-        self.assertTrue(third.changed)
-        self.assertEqual(third.state, MachineState.NORMAL)
+    def test_shutdown_is_explicit_and_requires_external_reset(self):
+        self.fsm.update(self.reading(0), start_command=True)
+        self.fsm.update(self.reading(30))
+        shutdown = self.fsm.update(self.reading(31), shutdown_triggered=True)
+        latched = self.fsm.update(self.reading(32))
+        reset = self.fsm.update(self.reading(33), external_reset=True)
 
-    def test_pending_transition_is_cancelled_when_condition_clears(self):
-        self.fsm.update(self.reading(0, coolant_temp_c=106.0))
-        cancelled = self.fsm.update(self.reading(1, coolant_temp_c=80.0))
-        result = self.fsm.update(self.reading(2.4, coolant_temp_c=80.0))
+        self.assertEqual(shutdown.state, MachineState.SHUTDOWN)
+        self.assertEqual(latched.state, MachineState.SHUTDOWN)
+        self.assertEqual(reset.state, MachineState.IDLE)
 
-        self.assertEqual(cancelled.desired_state, MachineState.NORMAL)
-        self.assertFalse(result.changed)
-        self.assertEqual(result.state, MachineState.IDLE)
+    def test_sensor_values_use_paper_units_and_reject_invalid_anomaly_score(self):
+        reading = self.reading(0, temperature_f=212, oil_pressure_psi=30)
+        self.assertEqual(reading.temperature_f, 212)
+        self.assertEqual(reading.oil_pressure_psi, 30)
 
-    def test_rejects_non_finite_sensor_values(self):
         with self.assertRaises(ValueError):
-            self.reading(0, vibration_rms_mm_s=math.nan)
+            self.reading(1, anomaly_score=math.nan)
+        with self.assertRaises(ValueError):
+            self.reading(1, anomaly_score=1.1)
+
+    def test_rejects_anomaly_scores_above_configured_scale(self):
+        fsm = SixStateFSM(Thresholds(anomaly_score_max=0.5))
+        with self.assertRaisesRegex(ValueError, "configured maximum"):
+            fsm.update(self.reading(0, anomaly_score=0.6))
 
     def test_rejects_non_monotonic_timestamps(self):
-        self.fsm.update(self.reading(2.0))
+        self.fsm.update(self.reading(2), start_command=True)
         with self.assertRaises(ValueError):
-            self.fsm.update(self.reading(1.0))
+            self.fsm.update(self.reading(1))
 
 
 if __name__ == "__main__":
