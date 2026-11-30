@@ -6,17 +6,26 @@ Official code repository for the published chapter:
 
 ## What is implemented
 
-- A six-state (`IDLE`, `WARMUP`, `NORMAL`, `WARNING`, `CRITICAL`, `SHUTDOWN`) temporal debouncing FSM. Its input dataclass names physical units explicitly: coolant temperature in °C, oil pressure in kPa, RMS vibration velocity in mm/s, electrical voltage in V, engine speed in RPM, and monotonic elapsed time in seconds.
+- A six-state (`IDLE`, `WARMUP`, `NORMAL`, `WARNING`, `CRITICAL`, `SHUTDOWN`) FSM with sensor inputs in the units listed by the paper: temperature in °F, oil pressure in PSI, vibration RMS velocity in mm/s, engine speed in RPM, and elapsed time in seconds. The caller supplies a normalized anomaly score; this repository does not yet include a model that generates it.
+- The FSM requires 30 seconds with engine RPM above zero and the anomaly score below threshold before leaving WARMUP. It escalates WARNING to CRITICAL after 1.5 seconds of persistent anomaly, keeps CRITICAL latched until acknowledgement, and returns to WARNING if the anomaly remains active when acknowledged. Shutdown is an explicit input and remains latched until an external reset.
 - A NASA C-MAPSS remaining-useful-life baseline using linear regression. The evaluation split holds out complete engine IDs with `GroupShuffleSplit`, so cycles from one engine cannot appear in both train and test.
 - Strict input validation and tests. Evaluation requires an actual dataset path and fails explicitly when the file is absent; there is no generated/synthetic-data fallback.
 
-The FSM defaults are example configuration values, not universal maintenance limits or a safety-rated shutdown controller. Calibrate them against the specific engine, sensor installation, units, and applicable maintenance guidance before interpreting results.
+The FSM's default anomaly threshold is 0.3 of a configured maximum score of 1.0, following the paper's stated ratio. The paper does not fully specify how `s_max` is obtained or provide a deployable anomaly model here; calibrate this input and all timing for the target system. This is not a safety-rated shutdown controller.
 
 ## Current research scope
 
 This repository consolidates the reusable six-state/debounce concept from the account owner's YSMAI prototype in [AI-submissions-2025](https://github.com/KhobaitUddinSimran/AI-submissions-2025). The source prototype is HVAC-oriented and uses simulated temperatures; its HVAC simulator, generated data, Firebase/frontend code, and pre-trained binary models are intentionally not presented as diesel benchmarks here. No files in the source repository were changed.
 
 The paper discusses a hybrid ensemble involving Random Forest, Isolation Forest, and Linear Regression. This checkout currently implements the FSM and a grouped-split C-MAPSS linear-regression baseline only. Scania APS and CWRU-specific training/evaluation pipelines and a full reproduction of the published ensemble are not yet implemented. No accuracy or benchmark results are claimed here.
+
+## Paper alignment and reproduction limits
+
+The published paper reports results for Random Forest classification, Isolation Forest anomaly detection, and Linear Regression oil-pressure forecasting. The repository's current linear-regression evaluator predicts capped RUL from C-MAPSS training trajectories; it is not the paper's oil-pressure model. It uses a random engine-grouped split of the provided training file and does not evaluate the official C-MAPSS test trajectories with their separate RUL labels.
+
+The paper describes Scania APS as air-pressure failure data, while also describing vibration-derived features for its Scania results. Those modalities are not reconciled in the paper's implementation details. This repository does not infer a vibration mapping from APS columns or claim to reproduce those results. The paper cites ISO 10816-6 but does not provide enough machine/sensor-specific threshold values here to implement validated ISO limits; the FSM therefore consumes an externally supplied anomaly score instead of applying invented physical vibration cutoffs.
+
+The current checkout does not implement the Random Forest or Isolation Forest models, Scania APS/CWRU evaluation, SMOTE training pipeline, oil-pressure forecasting, DTC generation, maintenance scheduling, dashboard/cloud persistence, or the paper's reported accuracy, false-positive rate, or latency results. Those results are paper-reported and have not been independently reproduced by this repository.
 
 ## Datasets
 
